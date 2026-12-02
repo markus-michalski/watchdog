@@ -13,7 +13,10 @@ use Symfony\Component\DependencyInjection\Attribute\AutoconfigureTag;
 #[AutoconfigureTag('watchdog.check')]
 final class DockerCheck implements CheckInterface
 {
-    private const SOCKET_PATH = '/var/run/docker.sock';
+    public function __construct(
+        private readonly string $dockerSocketPath = '/var/run/docker.sock',
+    ) {
+    }
 
     public function runnerMode(): RunnerMode
     {
@@ -79,9 +82,9 @@ final class DockerCheck implements CheckInterface
             return $result;
         }
 
-        if (!file_exists(self::SOCKET_PATH)) {
+        if (!file_exists($this->dockerSocketPath)) {
             $result->setStatus(CheckStatus::Unknown);
-            $result->setMessage('Docker socket not available at '.self::SOCKET_PATH);
+            $result->setMessage('Docker socket not available at '.$this->dockerSocketPath);
 
             return $result;
         }
@@ -141,7 +144,7 @@ final class DockerCheck implements CheckInterface
     /** @return array<string, mixed> */
     private function queryDockerApi(string $path): array
     {
-        $socket = stream_socket_client('unix://'.self::SOCKET_PATH, $errno, $errstr, 5);
+        $socket = stream_socket_client('unix://'.$this->dockerSocketPath, $errno, $errstr, 5);
         if (false === $socket) {
             throw new \RuntimeException(sprintf('Cannot connect to Docker socket: %s (%d)', $errstr, $errno));
         }

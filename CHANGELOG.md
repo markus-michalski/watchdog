@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Nothing yet
 
 ### Changed
-- Nothing yet
+- The `docker` and `docker_exec` checks resolve the Docker API endpoint from the `DOCKER_SOCKET_PATH` environment variable (default `/var/run/docker.sock`) instead of a hard-coded constant, so the socket path can be overridden without code changes (#131)
 
 ### Deprecated
 - Nothing yet

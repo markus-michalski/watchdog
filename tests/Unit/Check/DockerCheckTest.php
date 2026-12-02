@@ -51,6 +51,18 @@ final class DockerCheckTest extends TestCase
         self::assertStringContainsString('Docker socket not available', (string) $result->getMessage());
     }
 
+    #[Test]
+    public function testRunUsesConfiguredSocketPath(): void
+    {
+        $socketPath = sys_get_temp_dir().'/watchdog-missing-'.uniqid().'/docker.sock';
+        $check = $this->createSiteCheck(['container_name' => 'my-app']);
+
+        $result = (new DockerCheck($socketPath))->run($check);
+
+        self::assertSame(CheckStatus::Unknown, $result->getStatus());
+        self::assertSame('Docker socket not available at '.$socketPath, (string) $result->getMessage());
+    }
+
     private function createSiteCheck(array $config): SiteCheck
     {
         $check = new SiteCheck();

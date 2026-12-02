@@ -1,11 +1,17 @@
 # yaml-language-server: $schema=../vendor/symfony/dependency-injection/Loader/schema/services.schema.json
 
 parameters:
+    # Docker API endpoint used by the docker / docker_exec checks.
+    # Default keeps the existing behaviour; override via the DOCKER_SOCKET_PATH env var
+    # (e.g. to point the checks at a socket proxy — see epic #127).
+    env(DOCKER_SOCKET_PATH): '/var/run/docker.sock'
 
 services:
     _defaults:
         autowire: true
         autoconfigure: true
+        bind:
+            $dockerSocketPath: '%env(DOCKER_SOCKET_PATH)%'
 
     App\:
         resource: '../src/'
