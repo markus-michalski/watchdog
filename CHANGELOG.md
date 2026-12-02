@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Nothing yet
 
 ### Changed
-- The `docker` and `docker_exec` checks resolve the Docker API endpoint from the `DOCKER_SOCKET_PATH` environment variable (default `/var/run/docker.sock`) instead of a hard-coded constant, so the socket path can be overridden without code changes (#131)
+- Nothing yet
 
 ### Deprecated
 - Nothing yet
@@ -20,13 +20,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Nothing yet
 
 ### Fixed
-- Console containers (agent, worker, scheduler) are no longer reported `unhealthy`: the agent image drops the inherited web healthcheck and the local compose worker/scheduler use the `php bin/console about` check (#124)
+- Nothing yet
 
 ### Security
 - The `worker` no longer mounts the raw Docker socket: a `wollomatic/socket-proxy` service now sits in front of `/var/run/docker.sock` on local, stage and live, and the worker reaches it over TCP (`DOCKER_SOCKET_PATH=tcp://docker-proxy:2375`). The proxy forwards only the four endpoints the checks use (`GET /containers/{name}/json`, `POST /containers/{name}/exec`, `POST /exec/{id}/start`, `GET /exec/{id}/json`) and rejects everything else (e.g. `POST /containers/create`) with 403. The raw socket and the Docker group live on the proxy, which runs on an internal, port-less network reachable only by the worker. `DOCKER_SOCKET_PATH` now accepts a `tcp://host:port` endpoint in addition to a unix socket path (#134)
 - The `worker` and `scheduler` containers no longer run as root: both use a non-root user (`1001:82`) in `compose.yml`, `compose.stage.yml` and `compose.live.yml`. The worker gets UID 1001 so it does not share the agent's UID (82), and GID 82 (`www-data`) keeps the shared `/app/var` (SQLite DB, cache, log) writable. The Dockerfile makes `/app/var` group-writable with setgid and `bin/console` / `public/index.php` set `umask(0002)` so files created at runtime (e.g. the rotating dev log) stay writable across the app, worker and scheduler UIDs; existing installations run a one-time ownership migration (`make stage-fix-var-perms` / `make live-fix-var-perms`, see `docs/docker-best-practices.md`) (#133)
-- The `scheduler` container no longer has access to the Docker socket on stage and live: the `/var/run/docker.sock` mount and the Docker `group_add` are removed from `scheduler` in `compose.stage.yml` and `compose.live.yml`. The scheduler only dispatches due checks to the worker, which keeps Docker access and runs the checks (#132)
-- The Symfony profiler and debug toolbar now require admin authentication: the `security: false` firewall is limited to static assets, so `_profiler`/`_wdt` fall through to the `ROLE_ADMIN` firewall instead of being reachable without authentication (notably on stage) (#113)
+
+## [1.2.0] - 2026-12-02
+
+### Changed
+- security + fix(docker): profiler authentication and console-container healthchecks (#137)
+- Dependabot auf monatlichen Rhythmus umstellen (#120)
+
+### Security
+- phase 1 — configurable Docker endpoint + scheduler socket removal (#138)
 
 ## [1.1.1] - 2026-10-25
 
@@ -101,8 +108,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replaced weak `APP_SECRET` placeholder with generation instructions (#77)
 - Security warnings in `docker-compose.agent.yml` for `pid: host` and full filesystem mount (#78)
 
-[Unreleased]: https://github.com/markus-michalski/watchdog/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/markus-michalski/watchdog/compare/v1.2.0...HEAD
 [1.0.0]: https://github.com/markus-michalski/watchdog/releases/tag/v1.0.0
 [1.0.1]: https://github.com/markus-michalski/watchdog/releases/tag/v1.0.1
 [1.1.0]: https://github.com/markus-michalski/watchdog/releases/tag/v1.1.0
 [1.1.1]: https://github.com/markus-michalski/watchdog/releases/tag/v1.1.1
+[1.2.0]: https://github.com/markus-michalski/watchdog/releases/tag/v1.2.0
