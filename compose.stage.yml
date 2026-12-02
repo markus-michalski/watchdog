@@ -28,17 +28,19 @@ services:
     environment:
       APP_ENV: dev
       TZ: Europe/Berlin
-    # Non-root. UID 1001 (not 82) so the worker — the only consumer with Docker access — does not
-    # share the agent's UID (the agent runs as www-data=82 with pid: host). GID 82 = www-data, the
-    # group that owns /app/var, so the shared SQLite DB stays writable. See epic #127 / issue #133.
-    # Existing installs need the documented ownership migration (docs/docker-best-practices.md).
+      # Reach the Docker API through the socket proxy (TCP) instead of mounting the raw socket.
+      # The proxy only allows the endpoints the docker / docker_exec checks use (issue #134).
+      DOCKER_SOCKET_PATH: tcp://docker-proxy:2375
+    # Non-root. UID 1001 (not 82) so the worker does not share the agent's UID (the agent runs as
+    # www-data=82 with pid: host). GID 82 = www-data owns /app/var (shared SQLite DB). See issue
+    # #133. Existing installs need the ownership migration (docs/docker-best-practices.md).
     user: "1001:82"
-    group_add:
-      - "${DOCKER_GID:-995}"
     volumes:
       - watchdog_stage_data:/app/var
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - /app/var/cache
+    networks:
+      - default
+      - docker_proxy
     healthcheck:
       test: ["CMD", "php", "bin/console", "about"]
       interval: 60s
@@ -48,6 +50,31 @@ services:
     restart: unless-stopped
     depends_on:
       - app
+      - docker-proxy
+
+  # Least-privilege Docker access for the worker: a socket proxy that forwards only the requests
+  # the docker / docker_exec checks make, instead of mounting the raw /var/run/docker.sock into
+  # the worker. The raw socket and the Docker group live here, not in the worker (issue #134).
+  docker-proxy:
+    image: wollomatic/socket-proxy:1.14.0
+    container_name: watchdog-stage-docker-proxy
+    command:
+      - "-listenip=0.0.0.0"
+      # Access is limited to the internal docker_proxy network (no published ports); only the
+      # worker is attached to it.
+      - "-allowfrom=0.0.0.0/0"
+      # DockerCheck: GET /containers/{name}/json — DockerExecCheck: GET /exec/{id}/json
+      - "-allowGET=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/json|exec/[a-zA-Z0-9]+/json)$$"
+      # DockerExecCheck: POST /containers/{name}/exec and POST /exec/{id}/start
+      - "-allowPOST=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/exec|exec/[a-zA-Z0-9]+/start)$$"
+    read_only: true
+    group_add:
+      - "${DOCKER_GID:-995}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker_proxy
+    restart: unless-stopped
 
   scheduler:
     image: watchdog-stage
@@ -109,3 +136,7 @@ volumes:
 networks:
   default:
     name: watchdog-stage
+  # Internal network shared only by the worker and the Docker socket proxy. `internal: true`
+  # means no external connectivity — the proxy reaches Docker through the socket mount, not here.
+  docker_proxy:
+    internal: true

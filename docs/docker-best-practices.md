@@ -168,6 +168,63 @@ entweder mit `docker volume rm watchdog_data` neu anlegen oder dieselbe Migratio
 
 ---
 
+## Docker-Socket-Proxy statt Raw-Socket im Worker
+
+Der `worker` mountet **nicht** mehr `/var/run/docker.sock`. Stattdessen läuft ein
+Socket-Proxy, der nur die Endpunkte durchlässt, die die `docker`- und `docker_exec`-Checks
+wirklich brauchen (Epic #127 / Issue #134). Der rohe Socket und die Docker-Gruppe liegen am
+Proxy, nicht am Worker — ein kompromittierter Worker hat damit keinen vollen Docker-Zugriff.
+
+```yaml
+# compose.live.yml / compose.stage.yml / compose.yml
+docker-proxy:
+  image: wollomatic/socket-proxy:1.14.0
+  command:
+    - "-listenip=0.0.0.0"
+    - "-allowfrom=0.0.0.0/0"   # nur das interne docker_proxy-Netz erreicht den Proxy
+    - "-allowGET=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/json|exec/[a-zA-Z0-9]+/json)$$"
+    - "-allowPOST=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/exec|exec/[a-zA-Z0-9]+/start)$$"
+  read_only: true
+  group_add:
+    - "${DOCKER_GID:-995}"
+  volumes:
+    - /var/run/docker.sock:/var/run/docker.sock:ro
+  networks:
+    - docker_proxy
+
+worker:
+  environment:
+    DOCKER_SOCKET_PATH: tcp://docker-proxy:2375   # TCP statt Socket-Mount
+  networks:
+    - default
+    - docker_proxy
+```
+
+Erlaubt werden exakt die vier Check-Requests:
+
+| Check | Request | Methode/Pfad |
+|---|---|---|
+| `DockerCheck` | Container-Status | `GET /containers/{name}/json` |
+| `DockerExecCheck` | Exec anlegen | `POST /containers/{name}/exec` |
+| `DockerExecCheck` | Exec starten | `POST /exec/{id}/start` |
+| `DockerExecCheck` | Exec-Ergebnis | `GET /exec/{id}/json` |
+
+Alles andere lehnt der Proxy mit **403** ab — auch `POST /containers/create`,
+`.../start`, `.../kill`, `GET /images/json` usw. (Die Entschärfung von `docker_exec`
+selbst — Schreibzugriff opt-in — kommt in Issue #135.)
+
+**Wichtige Punkte:**
+- **`DOCKER_SOCKET_PATH`** akzeptiert jetzt eine DSN: `tcp://host:port` (Proxy) **oder** ein
+  Unix-Socket (`/var/run/docker.sock` bzw. `unix://…`, rückwärtskompatibel).
+- **`DOCKER_GID`** ist die GID der `docker`-Gruppe des Hosts; der Proxy braucht sie, um den
+  Socket zu lesen. Ermitteln mit `getent group docker | cut -d: -f3` und in `.env.live` /
+  `.env.stage` setzen (Compose-Default: 995).
+- Der `docker_proxy`-Netzwerk ist `internal: true` und der Proxy veröffentlicht **keine Ports**
+  — nur der Worker erreicht ihn.
+- Der Proxy läuft von Haus aus non-root; der Socket-Zugriff kommt allein über `group_add`.
+
+---
+
 ## TRUSTED_PROXIES hinter Reverse Proxy
 
 Symfony benötigt diese Konfiguration, wenn ein nginx/Caddy-Proxy vorgelagert ist:
@@ -263,3 +320,4 @@ tests/
 | TRUSTED_PROXIES via Caddy-Config | Symfony-Concern in Caddy-Config geleakt | `TRUSTED_PROXIES: "REMOTE_ADDR"` als Env-Var |
 | Port ohne `127.0.0.1`-Bind auf Server | Dienst öffentlich exponiert | `127.0.0.1:PORT:80` für stage/live |
 | worker/scheduler laufen als root | Unnötige Privilegien, Consumer mit Docker-Zugriff als root | `user: "1001:82"` (non-root, GID 82) + `/app/var` gruppen-schreibbar |
+| Raw `docker.sock` in den Worker gemountet | Worker hat vollen Docker-Zugriff (Container-Create → Host-Escape) | Socket-Proxy mit Endpunkt-Allowlist; Worker nur per TCP, Socket+Gruppe am Proxy |

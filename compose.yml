@@ -27,10 +27,15 @@ services:
     volumes:
       - .:/app
       - watchdog_data:/app/var
-      - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
       APP_ENV: dev
       TZ: Europe/Berlin
+      # Reach the Docker API through the socket proxy (TCP) instead of the raw socket, mirroring
+      # stage/live. The non-root worker (issue #133) has no Docker group; the proxy does (#134).
+      DOCKER_SOCKET_PATH: tcp://docker-proxy:2375
+    networks:
+      - default
+      - docker_proxy
     # Override the inherited web healthcheck (see issue #124); this is a console consumer,
     # not the web server. Mirrors compose.stage.yml / compose.live.yml.
     healthcheck:
@@ -42,6 +47,25 @@ services:
     restart: unless-stopped
     depends_on:
       - app
+      - docker-proxy
+
+  # Docker socket proxy (see issue #134). Mirrors stage/live so local dev exercises the same path:
+  # the worker reaches Docker only through the allowlisted proxy, never the raw socket.
+  docker-proxy:
+    image: wollomatic/socket-proxy:1.14.0
+    command:
+      - "-listenip=0.0.0.0"
+      - "-allowfrom=0.0.0.0/0"
+      - "-allowGET=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/json|exec/[a-zA-Z0-9]+/json)$$"
+      - "-allowPOST=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/exec|exec/[a-zA-Z0-9]+/start)$$"
+    read_only: true
+    group_add:
+      - "${DOCKER_GID:-999}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker_proxy
+    restart: unless-stopped
 
   scheduler:
     build:
@@ -93,3 +117,8 @@ services:
 
 volumes:
   watchdog_data:
+
+networks:
+  # Internal network shared only by the worker and the Docker socket proxy (issue #134).
+  docker_proxy:
+    internal: true

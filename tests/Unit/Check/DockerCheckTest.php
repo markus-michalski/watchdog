@@ -83,6 +83,27 @@ final class DockerCheckTest extends TestCase
     }
 
     #[Test]
+    public function testRunConnectsOverTcpToTheProxy(): void
+    {
+        $fake = new FakeDockerSocket();
+        try {
+            $endpoint = $fake->startTcp([
+                'GET /containers/my-app/json' => [200, '{"State":{"Running":true,"Health":{"Status":"healthy"}}}'],
+            ], 1);
+
+            self::assertStringStartsWith('tcp://', $endpoint);
+
+            $result = (new DockerCheck($endpoint))->run($this->createSiteCheck(['container_name' => 'my-app']));
+
+            self::assertSame(CheckStatus::Ok, $result->getStatus());
+            self::assertSame('healthy', $result->getMessage());
+            self::assertSame(['GET /containers/my-app/json HTTP/1.0'], $fake->requests());
+        } finally {
+            $fake->stop();
+        }
+    }
+
+    #[Test]
     public function testDefaultSocketPathIsTheDockerSocket(): void
     {
         $property = new \ReflectionProperty(DockerCheck::class, 'dockerSocketPath');
