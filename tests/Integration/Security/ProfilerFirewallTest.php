@@ -48,16 +48,33 @@ final class ProfilerFirewallTest extends KernelTestCase
             $config->isSecurityEnabled(),
             sprintf('Path "%s" must be served by a firewall with security enabled, matched "%s".', $path, $config->getName()),
         );
+        // Pin the path to the authenticated "main" firewall specifically, so the test also
+        // fails if the profiler is routed to any other (e.g. a new permissive) firewall.
+        self::assertSame(
+            'main',
+            $config->getName(),
+            sprintf('Path "%s" must be served by the authenticated "main" firewall (ROLE_ADMIN).', $path),
+        );
     }
 
-    public function testStaticAssetsStayPublic(): void
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function publicAssetPaths(): iterable
     {
-        $config = $this->firewallMap()->getFirewallConfig(Request::create('/assets/app.css'));
+        yield 'assets prefix' => ['/assets/app.css'];
+        yield 'build prefix' => ['/build/app.js'];
+    }
 
-        self::assertNotNull($config);
+    #[\PHPUnit\Framework\Attributes\DataProvider('publicAssetPaths')]
+    public function testStaticAssetsStayPublic(string $path): void
+    {
+        $config = $this->firewallMap()->getFirewallConfig(Request::create($path));
+
+        self::assertNotNull($config, sprintf('No firewall matched "%s".', $path));
         self::assertFalse(
             $config->isSecurityEnabled(),
-            'Static assets must stay public (no authentication).',
+            sprintf('Static asset path "%s" must stay public (no authentication).', $path),
         );
     }
 }

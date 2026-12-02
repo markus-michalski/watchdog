@@ -20,10 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Nothing yet
 
 ### Fixed
-- Nothing yet
+- Console containers (agent, worker, scheduler) are no longer reported `unhealthy`: the agent image drops the inherited web healthcheck and the local compose worker/scheduler use the `php bin/console about` check (#124)
 
 ### Security
-- Nothing yet
+- The Symfony profiler and debug toolbar now require admin authentication: the `security: false` firewall is limited to static assets, so `_profiler`/`_wdt` fall through to the `ROLE_ADMIN` firewall instead of being reachable without authentication (notably on stage) (#113)
 
 ## [1.1.1] - 2026-10-25
 
