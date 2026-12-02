@@ -63,10 +63,12 @@ services:
       # Access is limited to the internal docker_proxy network (no published ports); only the
       # worker is attached to it.
       - "-allowfrom=0.0.0.0/0"
-      # DockerCheck: GET /containers/{name}/json — DockerExecCheck: GET /exec/{id}/json
-      - "-allowGET=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/json|exec/[a-zA-Z0-9]+/json)$$"
-      # DockerExecCheck: POST /containers/{name}/exec and POST /exec/{id}/start
-      - "-allowPOST=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/exec|exec/[a-zA-Z0-9]+/start)$$"
+      # Read-only by default (issue #135): only the container inspect the `docker` check needs.
+      # DockerCheck: GET /containers/{name}/json
+      - "-allowGET=^(/v[0-9.]+)?/containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/json$$"
+      # No -allowPOST: the socket proxy rejects every write request, so the `docker_exec` endpoints
+      # (arbitrary command execution) are off. They are opt-in — enable them by adding the overlay
+      # compose.docker-exec.yml (make ... DOCKER_EXEC=1). See docs/docker-best-practices.md.
     read_only: true
     group_add:
       - "${DOCKER_GID:-995}"

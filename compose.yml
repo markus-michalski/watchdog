@@ -57,8 +57,10 @@ services:
     command:
       - "-listenip=0.0.0.0"
       - "-allowfrom=0.0.0.0/0"
-      - "-allowGET=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/json|exec/[a-zA-Z0-9]+/json)$$"
-      - "-allowPOST=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/exec|exec/[a-zA-Z0-9]+/start)$$"
+      # Read-only by default (issue #135): only the container inspect the `docker` check needs.
+      # No -allowPOST, so the exec endpoints are off; enable them with DOCKER_EXEC=1 (the overlay
+      # compose.docker-exec.yml). See docs/docker-best-practices.md.
+      - "-allowGET=^(/v[0-9.]+)?/containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/json$$"
     read_only: true
     group_add:
       - "${DOCKER_GID:-995}"

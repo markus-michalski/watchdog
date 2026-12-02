@@ -183,14 +183,15 @@ wirklich brauchen (Epic #127 / Issue #134). Der rohe Socket und die Docker-Grupp
 Proxy, nicht am Worker — ein kompromittierter Worker hat damit keinen vollen Docker-Zugriff.
 
 ```yaml
-# compose.live.yml / compose.stage.yml / compose.yml
+# compose.live.yml / compose.stage.yml / compose.yml — Basis: read-only (siehe #135)
 docker-proxy:
   image: wollomatic/socket-proxy:1.14.0
   command:
     - "-listenip=0.0.0.0"
     - "-allowfrom=0.0.0.0/0"   # nur das interne docker_proxy-Netz erreicht den Proxy
-    - "-allowGET=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/json|exec/[a-zA-Z0-9]+/json)$$"
-    - "-allowPOST=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/exec|exec/[a-zA-Z0-9]+/start)$$"
+    # read-only: nur der Container-Status, den der docker-Check braucht
+    - "-allowGET=^(/v[0-9.]+)?/containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/json$$"
+    # kein -allowPOST: jede Schreib-/Exec-Anfrage wird abgelehnt
   read_only: true
   group_add:
     - "${DOCKER_GID:-995}"
@@ -207,18 +208,58 @@ worker:
     - docker_proxy
 ```
 
-Erlaubt werden exakt die vier Check-Requests:
+Standardmäßig lässt der Proxy nur den **einen** read-only-Request durch, den der
+`docker`-Check braucht:
 
-| Check | Request | Methode/Pfad |
-|---|---|---|
-| `DockerCheck` | Container-Status | `GET /containers/{name}/json` |
-| `DockerExecCheck` | Exec anlegen | `POST /containers/{name}/exec` |
-| `DockerExecCheck` | Exec starten | `POST /exec/{id}/start` |
-| `DockerExecCheck` | Exec-Ergebnis | `GET /exec/{id}/json` |
+| Check | Request | Methode/Pfad | Default |
+|---|---|---|---|
+| `DockerCheck` | Container-Status | `GET /containers/{name}/json` | erlaubt |
+| `DockerExecCheck` | Exec anlegen | `POST /containers/{name}/exec` | abgelehnt (opt-in) |
+| `DockerExecCheck` | Exec starten | `POST /exec/{id}/start` | abgelehnt (opt-in) |
+| `DockerExecCheck` | Exec-Ergebnis | `GET /exec/{id}/json` | abgelehnt (opt-in) |
 
-Alles andere lehnt der Proxy mit **403** ab — auch `POST /containers/create`,
-`.../start`, `.../kill`, `GET /images/json` usw. (Die Entschärfung von `docker_exec`
-selbst — Schreibzugriff opt-in — kommt in Issue #135.)
+Alles andere lehnt der Proxy ab — auch `POST /containers/create`, `.../start`, `.../kill`,
+`GET /images/json` usw. Eine nicht erlaubte Methode (z. B. jedes `POST`, solange `docker_exec`
+nicht aktiviert ist) beantwortet der Proxy mit **405**, ein erlaubter Methode mit
+nicht passendem Pfad mit **403** — in beiden Fällen erreicht die Anfrage den Docker-Socket nie.
+
+### `docker_exec` ist opt-in (Issue #135)
+
+Ein pfadbasierter Proxy kann einen Exec **nicht** auf einen bestimmten Befehl einschränken —
+`docker_exec` ist damit effektiv „beliebiger Befehl im Ziel-Container". Deshalb ist der
+Schreibzugriff standardmäßig **aus**: ohne ihn hat eine Installation, die keine
+`docker_exec`-Checks nutzt, über den Proxy gar keinen Docker-Schreibzugriff.
+
+Aktiviert wird er über das Overlay `compose.docker-exec.yml`, das die Proxy-Command um die
+Exec-Endpunkte erweitert (GET `exec/{id}/json` + POST `containers/{name}/exec` und
+`exec/{id}/start`):
+
+```bash
+# per Makefile (empfohlen) — die Targets, die den Proxy neu anlegen:
+make live-up     DOCKER_EXEC=1     # bzw. live-restart
+make stage-up    DOCKER_EXEC=1     # bzw. stage-restart
+make local-up    DOCKER_EXEC=1
+
+# oder direkt:
+docker compose -f compose.live.yml -f compose.docker-exec.yml up -d
+```
+
+> **Wirkt nur bei `*-up` / `*-restart`.** Die `*-update`-Targets starten mit `--no-deps` nur
+> `app`/`worker`/`scheduler`/`agent` neu und fassen den `docker-proxy` nicht an — `make
+> live-update DOCKER_EXEC=1` ändert die laufende Proxy-Konfiguration also **nicht**.
+>
+> **Nicht dauerhaft.** Das Flag gilt nur für den jeweiligen Aufruf: ein späteres `make live-up`
+> oder `live-restart` ohne `DOCKER_EXEC=1` legt den Proxy wieder read-only an. Wer `docker_exec`
+> dauerhaft nutzt, übergibt das Flag bei jedem `up`/`restart` oder hinterlegt den `docker-proxy`-
+> `command:`-Block aus `compose.docker-exec.yml` in der (gitignorierten) `compose.override.yml`;
+> sie wird nach dem Overlay eingebunden und gewinnt. Das gilt nur für Stage und Live — die
+> lokalen `local-*`-Targets (`compose.yml`) binden `compose.override.yml` nicht ein, dort das Flag
+> bei jedem Aufruf übergeben.
+
+Das Overlay überschreibt **ausschließlich** die Proxy-Command; es mountet keinen rohen Socket
+und fügt keiner anderen Komponente die Docker-Gruppe hinzu. Ohne das Overlay schlägt ein
+konfigurierter `docker_exec`-Check fehl (der Proxy lehnt die Exec-Anfrage ab) — das ist
+beabsichtigt: Exec-Zugriff muss bewusst und dokumentiert eingeschaltet werden.
 
 **Wichtige Punkte:**
 - **`DOCKER_SOCKET_PATH`** akzeptiert jetzt eine DSN: `tcp://host:port` (Proxy) **oder** ein
@@ -328,3 +369,4 @@ tests/
 | Port ohne `127.0.0.1`-Bind auf Server | Dienst öffentlich exponiert | `127.0.0.1:PORT:80` für stage/live |
 | worker/scheduler laufen als root | Unnötige Privilegien, Consumer mit Docker-Zugriff als root | `user: "1001:82"` (non-root, GID 82) + `/app/var` gruppen-schreibbar |
 | Raw `docker.sock` in den Worker gemountet | Worker hat vollen Docker-Zugriff (Container-Create → Host-Escape) | Socket-Proxy mit Endpunkt-Allowlist; Worker nur per TCP, Socket+Gruppe am Proxy |
+| `docker_exec`-Endpunkte immer am Proxy erlaubt | Exec = beliebiger Befehl im Ziel-Container; Dauerprivileg auch ohne genutzten Check | Opt-in: Proxy read-only als Default, Exec nur mit `DOCKER_EXEC=1` (Overlay `compose.docker-exec.yml`) |
