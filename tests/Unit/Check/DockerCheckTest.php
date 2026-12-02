@@ -51,6 +51,45 @@ final class DockerCheckTest extends TestCase
         self::assertStringContainsString('Docker socket not available', (string) $result->getMessage());
     }
 
+    #[Test]
+    public function testRunReportsConfiguredSocketPathWhenMissing(): void
+    {
+        $socketPath = sys_get_temp_dir().'/watchdog-missing-'.uniqid().'/docker.sock';
+        $check = $this->createSiteCheck(['container_name' => 'my-app']);
+
+        $result = (new DockerCheck($socketPath))->run($check);
+
+        self::assertSame(CheckStatus::Unknown, $result->getStatus());
+        self::assertSame('Docker socket not available at '.$socketPath, (string) $result->getMessage());
+    }
+
+    #[Test]
+    public function testRunConnectsToConfiguredSocket(): void
+    {
+        $fake = new FakeDockerSocket();
+        try {
+            $socketPath = $fake->start([
+                'GET /containers/my-app/json' => [200, '{"State":{"Running":true,"Health":{"Status":"healthy"}}}'],
+            ], 1);
+
+            $result = (new DockerCheck($socketPath))->run($this->createSiteCheck(['container_name' => 'my-app']));
+
+            self::assertSame(CheckStatus::Ok, $result->getStatus());
+            self::assertSame('healthy', $result->getMessage());
+            self::assertSame(['GET /containers/my-app/json HTTP/1.0'], $fake->requests());
+        } finally {
+            $fake->stop();
+        }
+    }
+
+    #[Test]
+    public function testDefaultSocketPathIsTheDockerSocket(): void
+    {
+        $property = new \ReflectionProperty(DockerCheck::class, 'dockerSocketPath');
+
+        self::assertSame('/var/run/docker.sock', $property->getValue(new DockerCheck()));
+    }
+
     private function createSiteCheck(array $config): SiteCheck
     {
         $check = new SiteCheck();
