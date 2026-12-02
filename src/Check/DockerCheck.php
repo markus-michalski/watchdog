@@ -13,6 +13,10 @@ use Symfony\Component\DependencyInjection\Attribute\AutoconfigureTag;
 #[AutoconfigureTag('watchdog.check')]
 final class DockerCheck implements CheckInterface
 {
+    /**
+     * In the application the path comes from DOCKER_SOCKET_PATH (config/services.yaml);
+     * the default only serves direct instantiation.
+     */
     public function __construct(
         private readonly string $dockerSocketPath = '/var/run/docker.sock',
     ) {

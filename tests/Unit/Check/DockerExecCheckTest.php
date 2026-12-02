@@ -125,7 +125,7 @@ final class DockerExecCheckTest extends TestCase
     }
 
     #[Test]
-    public function testRunUsesConfiguredSocketPath(): void
+    public function testRunReportsConfiguredSocketPathWhenMissing(): void
     {
         $socketPath = sys_get_temp_dir().'/watchdog-missing-'.uniqid().'/docker.sock';
         $check = $this->createSiteCheck(containerName: 'my-app', command: 'true');
@@ -134,6 +134,39 @@ final class DockerExecCheckTest extends TestCase
 
         self::assertSame(CheckStatus::Unknown, $result->getStatus());
         self::assertSame('Docker socket not available at '.$socketPath, (string) $result->getMessage());
+    }
+
+    #[Test]
+    public function testRunConnectsToConfiguredSocket(): void
+    {
+        $fake = new FakeDockerSocket();
+        try {
+            $socketPath = $fake->start([
+                'POST /containers/my-app/exec' => [201, '{"Id":"abc"}'],
+                'POST /exec/abc/start' => [200, ''],
+                'GET /exec/abc/json' => [200, '{"Running":false,"ExitCode":0}'],
+            ], 3);
+
+            $result = (new DockerExecCheck($socketPath))->run($this->createSiteCheck(containerName: 'my-app', command: 'true'));
+
+            self::assertSame(CheckStatus::Ok, $result->getStatus());
+            self::assertSame('Exit code 0', $result->getMessage());
+            self::assertSame([
+                'POST /containers/my-app/exec HTTP/1.0',
+                'POST /exec/abc/start HTTP/1.0',
+                'GET /exec/abc/json HTTP/1.0',
+            ], $fake->requests());
+        } finally {
+            $fake->stop();
+        }
+    }
+
+    #[Test]
+    public function testDefaultSocketPathIsTheDockerSocket(): void
+    {
+        $property = new \ReflectionProperty(DockerExecCheck::class, 'dockerSocketPath');
+
+        self::assertSame('/var/run/docker.sock', $property->getValue(new DockerExecCheck()));
     }
 
     // --- helpers ---
