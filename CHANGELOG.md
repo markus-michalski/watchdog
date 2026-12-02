@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Nothing yet
 
 ### Changed
-- Nothing yet
+- The `docker` and `docker_exec` checks resolve the Docker API endpoint from the `DOCKER_SOCKET_PATH` environment variable (default `/var/run/docker.sock`) instead of a hard-coded constant, so the socket path can be overridden without code changes (#131)
 
 ### Deprecated
 - Nothing yet
@@ -20,19 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Nothing yet
 
 ### Fixed
-- Nothing yet
+- Console containers (agent, worker, scheduler) are no longer reported `unhealthy`: the agent image drops the inherited web healthcheck and the local compose worker/scheduler use the `php bin/console about` check (#124)
 
 ### Security
-- Nothing yet
-
-## [1.2.0] - 2026-12-02
-
-### Changed
-- security + fix(docker): profiler authentication and console-container healthchecks (#137)
-- Dependabot auf monatlichen Rhythmus umstellen (#120)
-
-### Security
-- phase 1 — configurable Docker endpoint + scheduler socket removal (#138)
+- The `scheduler` container no longer has access to the Docker socket on stage and live: the `/var/run/docker.sock` mount and the Docker `group_add` are removed from `scheduler` in `compose.stage.yml` and `compose.live.yml`. The scheduler only dispatches due checks to the worker, which keeps Docker access and runs the checks (#132)
+- The Symfony profiler and debug toolbar now require admin authentication: the `security: false` firewall is limited to static assets, so `_profiler`/`_wdt` fall through to the `ROLE_ADMIN` firewall instead of being reachable without authentication (notably on stage) (#113)
 
 ## [1.1.1] - 2026-10-25
 
@@ -107,9 +99,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replaced weak `APP_SECRET` placeholder with generation instructions (#77)
 - Security warnings in `docker-compose.agent.yml` for `pid: host` and full filesystem mount (#78)
 
-[Unreleased]: https://github.com/markus-michalski/watchdog/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/markus-michalski/watchdog/compare/v1.1.1...HEAD
 [1.0.0]: https://github.com/markus-michalski/watchdog/releases/tag/v1.0.0
 [1.0.1]: https://github.com/markus-michalski/watchdog/releases/tag/v1.0.1
 [1.1.0]: https://github.com/markus-michalski/watchdog/releases/tag/v1.1.0
 [1.1.1]: https://github.com/markus-michalski/watchdog/releases/tag/v1.1.1
-[1.2.0]: https://github.com/markus-michalski/watchdog/releases/tag/v1.2.0
