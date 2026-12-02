@@ -252,7 +252,9 @@ docker compose -f compose.live.yml -f compose.docker-exec.yml up -d
 > oder `live-restart` ohne `DOCKER_EXEC=1` legt den Proxy wieder read-only an. Wer `docker_exec`
 > dauerhaft nutzt, übergibt das Flag bei jedem `up`/`restart` oder hinterlegt den `docker-proxy`-
 > `command:`-Block aus `compose.docker-exec.yml` in der (gitignorierten) `compose.override.yml`;
-> sie wird nach dem Overlay eingebunden und gewinnt.
+> sie wird nach dem Overlay eingebunden und gewinnt. Das gilt nur für Stage und Live — die
+> lokalen `local-*`-Targets (`compose.yml`) binden `compose.override.yml` nicht ein, dort das Flag
+> bei jedem Aufruf übergeben.
 
 Das Overlay überschreibt **ausschließlich** die Proxy-Command; es mountet keinen rohen Socket
 und fügt keiner anderen Komponente die Docker-Gruppe hinzu. Ohne das Overlay schlägt ein

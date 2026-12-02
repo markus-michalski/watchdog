@@ -18,8 +18,9 @@ OVERRIDE_FLAG  := $(if $(OVERRIDE_FILE),-f compose.override.yml,)
 # docker_exec check is off. Set DOCKER_EXEC=1 to merge the overlay that lets the proxy forward the
 # exec endpoints (arbitrary command execution in the target container): make live-up DOCKER_EXEC=1
 # Only targets that recreate docker-proxy (*-up, *-restart) apply it; the *-update targets use
-# --no-deps and leave the proxy untouched. Pass the flag on every up/restart, or persist it in
-# compose.override.yml (see docs/docker-best-practices.md).
+# --no-deps and leave the proxy untouched. Pass the flag on every up/restart, or (stage/live only;
+# the local targets do not merge compose.override.yml) persist it in compose.override.yml
+# (see docs/docker-best-practices.md).
 DOCKER_EXEC_FLAG := $(if $(filter 1 true yes on,$(DOCKER_EXEC)),-f compose.docker-exec.yml,)
 
 DC       := docker compose -f compose.stage.yml $(DOCKER_EXEC_FLAG) $(OVERRIDE_FLAG)
