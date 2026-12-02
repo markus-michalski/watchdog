@@ -143,6 +143,13 @@ RUN mkdir -p var/cache var/log var/data \
 > SQLite braucht Schreibrechte auf die DB-Datei **und** das Verzeichnis (für `-wal`/`-shm`
 > und Lock-Dateien). `g+rwX var/` deckt beides ab.
 
+**Zur Laufzeit neu angelegte Dateien:** `g+rwX` und setgid wirken nur auf vorhandene Dateien
+bzw. die Gruppe neuer Dateien — das Gruppen-Schreibrecht neuer Dateien bestimmt die `umask`.
+Mit der Standard-`umask` 022 wäre z. B. das täglich rotierende Dev-Log (`var/log/dev-*.log`),
+das `app` zuerst anlegt, für den Worker (andere UID, nur GID 82) nicht beschreibbar.
+Darum setzen `bin/console` und `public/index.php` `umask(0002)`; so sind neue Dateien in
+`/app/var` gruppen-schreibbar.
+
 ### Ownership-Migration bei Bestands-Installationen (Pflicht)
 
 Ein named volume wird nur **einmalig** (wenn leer) aus dem Image initialisiert. Bei einer

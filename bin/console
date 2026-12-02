@@ -4,6 +4,10 @@
 use App\Kernel;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 
+// app, worker and scheduler run as different UIDs that share only GID 82 (www-data) and write to the
+// same /app/var volume. Files created at runtime (e.g. the daily dev log) must be group-writable.
+umask(0002);
+
 if (!is_dir(dirname(__DIR__).'/vendor')) {
     throw new LogicException('Dependencies are missing. Try running "composer install".');
 }

@@ -162,6 +162,33 @@ final class DockerExecCheckTest extends TestCase
     }
 
     #[Test]
+    public function testRunExecutesOverTcpToTheProxy(): void
+    {
+        $fake = new FakeDockerSocket();
+        try {
+            $endpoint = $fake->startTcp([
+                'POST /containers/my-app/exec' => [201, '{"Id":"abc"}'],
+                'POST /exec/abc/start' => [200, ''],
+                'GET /exec/abc/json' => [200, '{"Running":false,"ExitCode":0}'],
+            ], 3);
+
+            self::assertStringStartsWith('tcp://', $endpoint);
+
+            $result = (new DockerExecCheck($endpoint))->run($this->createSiteCheck(containerName: 'my-app', command: 'true'));
+
+            self::assertSame(CheckStatus::Ok, $result->getStatus());
+            self::assertSame('Exit code 0', $result->getMessage());
+            self::assertSame([
+                'POST /containers/my-app/exec HTTP/1.0',
+                'POST /exec/abc/start HTTP/1.0',
+                'GET /exec/abc/json HTTP/1.0',
+            ], $fake->requests());
+        } finally {
+            $fake->stop();
+        }
+    }
+
+    #[Test]
     public function testDefaultSocketPathIsTheDockerSocket(): void
     {
         $property = new \ReflectionProperty(DockerExecCheck::class, 'dockerSocketPath');

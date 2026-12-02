@@ -111,17 +111,73 @@ final class ComposeDockerAccessTest extends TestCase
 
     #[Test]
     #[DataProvider('allComposeFileProvider')]
-    public function proxyAllowlistPermitsOnlyReadsAndExecStart(string $file): void
+    public function proxyAllowlistPermitsOnlyTheCheckEndpoints(string $file): void
     {
-        $command = $this->service($file, 'docker-proxy')['command'] ?? [];
-        self::assertIsArray($command);
-        $joined = implode("\n", array_map('strval', $command));
+        $get = $this->allowRegex($file, 'GET');
+        $post = $this->allowRegex($file, 'POST');
 
-        self::assertStringContainsString('-allowGET=', $joined);
-        self::assertStringContainsString('-allowPOST=', $joined);
-        // No write methods beyond the two exec POSTs: container create/start/stop/delete stay blocked.
-        self::assertStringNotContainsString('-allowPUT=', $joined);
-        self::assertStringNotContainsString('-allowDELETE=', $joined);
+        foreach (['/containers/my-app/json', '/v1.45/containers/my.app_1/json', '/exec/abc123/json'] as $path) {
+            self::assertSame(1, preg_match($get, $path), sprintf('%s: GET %s must be allowed', $file, $path));
+        }
+        foreach (['/containers/json', '/images/json', '/containers/x/logs', '/info', '/containers/x/json?size=1', '/exec/abc/start'] as $path) {
+            self::assertSame(0, preg_match($get, $path), sprintf('%s: GET %s must be rejected', $file, $path));
+        }
+
+        foreach (['/containers/my-app/exec', '/v1.45/containers/my-app/exec', '/exec/abc123/start'] as $path) {
+            self::assertSame(1, preg_match($post, $path), sprintf('%s: POST %s must be allowed', $file, $path));
+        }
+        foreach (['/containers/create', '/containers/x/start', '/containers/x/stop', '/containers/x/kill', '/containers/x/restart', '/exec/abc/resize', '/containers/x/exec/y'] as $path) {
+            self::assertSame(0, preg_match($post, $path), sprintf('%s: POST %s must be rejected', $file, $path));
+        }
+    }
+
+    #[Test]
+    #[DataProvider('allComposeFileProvider')]
+    public function proxyAllowsNoMethodsBesidesGetAndPost(string $file): void
+    {
+        $methods = [];
+        foreach ($this->proxyCommand($file) as $argument) {
+            if (1 === preg_match('/^-allow([A-Z]+)=/', $argument, $m)) {
+                $methods[] = $m[1];
+            }
+        }
+        sort($methods);
+
+        self::assertSame(['GET', 'POST'], $methods, sprintf('%s: the proxy must allow only GET and POST', $file));
+    }
+
+    #[Test]
+    #[DataProvider('allComposeFileProvider')]
+    public function dockerProxyNetworkIsInternalAndOnlyTheWorkerJoinsIt(string $file): void
+    {
+        $compose = $this->compose($file);
+        $networks = $compose['networks'] ?? [];
+        self::assertIsArray($networks);
+        self::assertIsArray($networks['docker_proxy'] ?? null, sprintf('%s: docker_proxy network missing', $file));
+        self::assertTrue($networks['docker_proxy']['internal'] ?? false, sprintf('%s: docker_proxy must be internal', $file));
+
+        foreach ($compose['services'] as $name => $service) {
+            $joined = is_array($service) && in_array('docker_proxy', (array) ($service['networks'] ?? []), true);
+            self::assertSame(
+                in_array($name, ['worker', 'docker-proxy'], true),
+                $joined,
+                sprintf('%s: only worker and docker-proxy may join docker_proxy (service "%s")', $file, $name),
+            );
+        }
+    }
+
+    #[Test]
+    public function entrypointsSetAGroupWritableUmask(): void
+    {
+        $root = dirname(__DIR__, 2);
+
+        foreach (['bin/console', 'public/index.php'] as $entrypoint) {
+            self::assertStringContainsString(
+                'umask(0002);',
+                (string) file_get_contents($root.'/'.$entrypoint),
+                sprintf('%s must set umask(0002) so files shared across app/worker/scheduler UIDs stay group-writable', $entrypoint),
+            );
+        }
     }
 
     /** @return iterable<string, array{string}> */
@@ -131,14 +187,35 @@ final class ComposeDockerAccessTest extends TestCase
         yield 'live' => ['compose.live.yml'];
     }
 
-    /** @return array{services: array<string, mixed>} */
+    /** @return list<string> */
+    private function proxyCommand(string $file): array
+    {
+        $command = $this->service($file, 'docker-proxy')['command'] ?? [];
+        self::assertIsArray($command);
+
+        return array_values(array_map('strval', $command));
+    }
+
+    /** The proxy's -allow<METHOD> regex as a PCRE pattern; compose's `$$` escape is a literal `$`. */
+    private function allowRegex(string $file, string $method): string
+    {
+        foreach ($this->proxyCommand($file) as $argument) {
+            if (str_starts_with($argument, '-allow'.$method.'=')) {
+                return '#'.str_replace('$$', '$', substr($argument, strlen('-allow'.$method.'='))).'#';
+            }
+        }
+
+        self::fail(sprintf('%s: proxy has no -allow%s', $file, $method));
+    }
+
+    /** @return array{services: array<string, mixed>, networks?: mixed} */
     private function compose(string $file): array
     {
         $compose = Yaml::parseFile(dirname(__DIR__, 2).'/'.$file);
         self::assertIsArray($compose);
         self::assertIsArray($compose['services'] ?? null);
 
-        /* @var array{services: array<string, mixed>} $compose */
+        /* @var array{services: array<string, mixed>, networks?: mixed} $compose */
         return $compose;
     }
 

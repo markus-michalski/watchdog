@@ -18,8 +18,9 @@ services:
     build:
       context: .
       target: dev
-    # Non-root, mirrors stage/live (issue #133): UID 1001 (not the agent's 82), GID 82 = www-data
-    # for shared /app/var write access. An existing local watchdog_data volume from before this
+    # Non-root like stage/live (issue #133): UID 1001 (not the agent's 82), GID 82 = www-data
+    # for shared /app/var write access. The local app service still runs as the image default (root);
+    # files it creates are group-writable because bin/console and public/index.php set umask 0002. An existing local watchdog_data volume from before this
     # change keeps root-owned files — recreate it (docker volume rm watchdog_data) or run the
     # ownership migration from docs/docker-best-practices.md.
     user: "1001:82"
@@ -60,7 +61,7 @@ services:
       - "-allowPOST=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/exec|exec/[a-zA-Z0-9]+/start)$$"
     read_only: true
     group_add:
-      - "${DOCKER_GID:-999}"
+      - "${DOCKER_GID:-995}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
@@ -120,5 +121,6 @@ volumes:
 
 networks:
   # Internal network shared only by the worker and the Docker socket proxy (issue #134).
+  # Invariant: only the worker may join it — the proxy's -allowfrom is open, so isolation rests here.
   docker_proxy:
     internal: true

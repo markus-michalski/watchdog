@@ -124,5 +124,6 @@ volumes:
 networks:
   # Internal network shared only by the worker and the Docker socket proxy. `internal: true`
   # means no external connectivity — the proxy reaches Docker through the socket mount, not here.
+  # Invariant: only the worker may join it — the proxy's -allowfrom is open, so isolation rests here.
   docker_proxy:
     internal: true

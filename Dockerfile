@@ -104,6 +104,7 @@ RUN composer dump-autoload --no-interaction \
     && composer run-script post-install-cmd --no-interaction
 
 RUN mkdir -p var/cache var/log var/data \
+    && touch var/data.db \
     && chown -R www-data:www-data var/ \
     && chmod -R g+rwX var/ \
     && find var/ -type d -exec chmod g+s {} +
