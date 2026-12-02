@@ -14,6 +14,9 @@
 #   # or directly:
 #   docker compose -f compose.live.yml -f compose.docker-exec.yml up -d
 #
+# The flag applies only to targets that recreate docker-proxy (*-up, *-restart), not to the
+# *-update targets (--no-deps), and only for that invocation: pass it on every up/restart.
+#
 # This file overrides only the proxy command; it grants no raw socket access.
 services:
   docker-proxy:

@@ -235,14 +235,24 @@ Exec-Endpunkte erweitert (GET `exec/{id}/json` + POST `containers/{name}/exec` u
 `exec/{id}/start`):
 
 ```bash
-# per Makefile (empfohlen) — gilt für stage-/live-/local-Targets:
-make live-update DOCKER_EXEC=1
-make stage-up    DOCKER_EXEC=1
+# per Makefile (empfohlen) — die Targets, die den Proxy neu anlegen:
+make live-up     DOCKER_EXEC=1     # bzw. live-restart
+make stage-up    DOCKER_EXEC=1     # bzw. stage-restart
 make local-up    DOCKER_EXEC=1
 
 # oder direkt:
 docker compose -f compose.live.yml -f compose.docker-exec.yml up -d
 ```
+
+> **Wirkt nur bei `*-up` / `*-restart`.** Die `*-update`-Targets starten mit `--no-deps` nur
+> `app`/`worker`/`scheduler`/`agent` neu und fassen den `docker-proxy` nicht an — `make
+> live-update DOCKER_EXEC=1` ändert die laufende Proxy-Konfiguration also **nicht**.
+>
+> **Nicht dauerhaft.** Das Flag gilt nur für den jeweiligen Aufruf: ein späteres `make live-up`
+> oder `live-restart` ohne `DOCKER_EXEC=1` legt den Proxy wieder read-only an. Wer `docker_exec`
+> dauerhaft nutzt, übergibt das Flag bei jedem `up`/`restart` oder hinterlegt den `docker-proxy`-
+> `command:`-Block aus `compose.docker-exec.yml` in der (gitignorierten) `compose.override.yml`;
+> sie wird nach dem Overlay eingebunden und gewinnt.
 
 Das Overlay überschreibt **ausschließlich** die Proxy-Command; es mountet keinen rohen Socket
 und fügt keiner anderen Komponente die Docker-Gruppe hinzu. Ohne das Overlay schlägt ein

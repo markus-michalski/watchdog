@@ -130,13 +130,6 @@ final class ComposeDockerAccessTest extends TestCase
 
         // No write method is allowlisted by default, so the proxy rejects every exec/write request.
         self::assertNull($this->allowRegexOrNull($file, 'POST'), sprintf('%s: the base proxy must not allow POST (docker_exec opt-in)', $file));
-    }
-
-    /** Without the opt-in overlay the proxy allows only GET (no write method). */
-    #[Test]
-    #[DataProvider('allComposeFileProvider')]
-    public function baseProxyAllowsOnlyGet(string $file): void
-    {
         self::assertSame(['GET'], $this->allowedMethods($this->proxyCommand($file)), sprintf('%s: the base proxy must allow only GET', $file));
     }
 
@@ -148,12 +141,30 @@ final class ComposeDockerAccessTest extends TestCase
     #[Test]
     public function execOverlayEnablesTheExecEndpoints(): void
     {
-        $command = $this->proxyCommandFromCommand($this->execOverlayProxyCommand());
+        $command = $this->execOverlayProxyCommand();
+        self::assertNotEmpty($command);
+
+        // compose replaces a `command` list wholesale, so the overlay must hold exactly one
+        // allowlist per method (no leftover read-only entry) and keep the base's other arguments.
+        self::assertCount(1, array_filter($command, static fn (string $a): bool => str_starts_with($a, '-allowGET=')), 'overlay: exactly one -allowGET');
+        self::assertCount(1, array_filter($command, static fn (string $a): bool => str_starts_with($a, '-allowPOST=')), 'overlay: exactly one -allowPOST');
+        self::assertSame(
+            $this->nonAllowArguments($this->proxyCommand('compose.live.yml')),
+            $this->nonAllowArguments($command),
+            'overlay must keep the base proxy arguments (-listenip, -allowfrom) it replaces',
+        );
+        self::assertContains('-listenip=0.0.0.0', $command);
+        self::assertContains('-allowfrom=0.0.0.0/0', $command);
+
         $get = '#'.str_replace('$$', '$', $this->allowArg($command, 'GET')).'#';
         $post = '#'.str_replace('$$', '$', $this->allowArg($command, 'POST')).'#';
 
         foreach (['/containers/my-app/json', '/v1.45/containers/my.app_1/json', '/exec/abc123/json'] as $path) {
             self::assertSame(1, preg_match($get, $path), sprintf('overlay: GET %s must be allowed', $path));
+        }
+        // The widened GET must not leak container enumeration, images, logs or the exec start.
+        foreach (['/containers/json', '/images/json', '/containers/x/logs', '/info', '/containers/x/json?size=1', '/exec/abc/start'] as $path) {
+            self::assertSame(0, preg_match($get, $path), sprintf('overlay: GET %s must be rejected', $path));
         }
         foreach (['/containers/my-app/exec', '/v1.45/containers/my-app/exec', '/exec/abc123/start'] as $path) {
             self::assertSame(1, preg_match($post, $path), sprintf('overlay: POST %s must be allowed', $path));
@@ -204,6 +215,37 @@ final class ComposeDockerAccessTest extends TestCase
                 sprintf('%s: only worker and docker-proxy may join docker_proxy (service "%s")', $file, $name),
             );
         }
+    }
+
+    /**
+     * The opt-in switch lives in the Makefile: DOCKER_EXEC=1 must add the overlay, anything else
+     * must not, and every compose invocation (stage, live, local) must carry the flag.
+     */
+    #[Test]
+    public function makefileDockerExecFlagAddsTheOverlayOnlyWhenEnabled(): void
+    {
+        $makefile = (string) file_get_contents(dirname(__DIR__, 2).'/Makefile');
+
+        self::assertSame(
+            1,
+            preg_match('/^DOCKER_EXEC_FLAG\s*:=\s*\$\(if \$\(filter ([^,)]+),\$\(DOCKER_EXEC\)\),-f compose\.docker-exec\.yml,\)\s*$/m', $makefile, $m),
+            'DOCKER_EXEC_FLAG must add -f compose.docker-exec.yml only when DOCKER_EXEC is truthy',
+        );
+        $truthy = preg_split('/\s+/', trim($m[1]));
+        self::assertIsArray($truthy);
+        self::assertContains('1', $truthy);
+        self::assertNotContains('0', $truthy, 'DOCKER_EXEC=0 must not enable exec');
+        self::assertNotContains('', $truthy, 'an empty DOCKER_EXEC must not enable exec');
+
+        foreach (['DC', 'DC_LIVE', 'DC_LOCAL'] as $variable) {
+            self::assertSame(
+                1,
+                preg_match('/^'.$variable.'\s*:=\s*docker compose -f compose[a-z.]*\.yml\b[^\n]*\$\(DOCKER_EXEC_FLAG\)/m', $makefile),
+                sprintf('%s must include $(DOCKER_EXEC_FLAG)', $variable),
+            );
+        }
+
+        self::assertFileExists(dirname(__DIR__, 2).'/compose.docker-exec.yml');
     }
 
     #[Test]
@@ -310,17 +352,15 @@ final class ComposeDockerAccessTest extends TestCase
     }
 
     /**
-     * Identity pass-through that also asserts the value is a non-empty command list.
+     * The proxy arguments that are not an -allow<METHOD> allowlist.
      *
      * @param list<string> $command
      *
      * @return list<string>
      */
-    private function proxyCommandFromCommand(array $command): array
+    private function nonAllowArguments(array $command): array
     {
-        self::assertNotEmpty($command);
-
-        return $command;
+        return array_values(array_filter($command, static fn (string $a): bool => 1 !== preg_match('/^-allow[A-Z]+=/', $a)));
     }
 
     /** @return array{services: array<string, mixed>, networks?: mixed} */
