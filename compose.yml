@@ -18,14 +18,25 @@ services:
     build:
       context: .
       target: dev
+    # Non-root like stage/live (issue #133): UID 1001 (not the agent's 82), GID 82 = www-data
+    # for shared /app/var write access. The local app service still runs as the image default (root);
+    # files it creates are group-writable because bin/console and public/index.php set umask 0002. An existing local watchdog_data volume from before this
+    # change keeps root-owned files — recreate it (docker volume rm watchdog_data) or run the
+    # ownership migration from docs/docker-best-practices.md.
+    user: "1001:82"
     command: php bin/console messenger:consume async notifications --time-limit=3600 --memory-limit=128M -vv
     volumes:
       - .:/app
       - watchdog_data:/app/var
-      - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
       APP_ENV: dev
       TZ: Europe/Berlin
+      # Reach the Docker API through the socket proxy (TCP) instead of the raw socket, mirroring
+      # stage/live. The non-root worker (issue #133) has no Docker group; the proxy does (#134).
+      DOCKER_SOCKET_PATH: tcp://docker-proxy:2375
+    networks:
+      - default
+      - docker_proxy
     # Override the inherited web healthcheck (see issue #124); this is a console consumer,
     # not the web server. Mirrors compose.stage.yml / compose.live.yml.
     healthcheck:
@@ -37,11 +48,32 @@ services:
     restart: unless-stopped
     depends_on:
       - app
+      - docker-proxy
+
+  # Docker socket proxy (see issue #134). Mirrors stage/live so local dev exercises the same path:
+  # the worker reaches Docker only through the allowlisted proxy, never the raw socket.
+  docker-proxy:
+    image: wollomatic/socket-proxy:1.14.0
+    command:
+      - "-listenip=0.0.0.0"
+      - "-allowfrom=0.0.0.0/0"
+      - "-allowGET=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/json|exec/[a-zA-Z0-9]+/json)$$"
+      - "-allowPOST=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/exec|exec/[a-zA-Z0-9]+/start)$$"
+    read_only: true
+    group_add:
+      - "${DOCKER_GID:-995}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker_proxy
+    restart: unless-stopped
 
   scheduler:
     build:
       context: .
       target: dev
+    # Non-root, mirrors stage/live (issue #133). GID 82 = www-data for shared /app/var write access.
+    user: "1001:82"
     command: php bin/console messenger:consume scheduler_checks --time-limit=3600 --memory-limit=128M --no-interaction -vv
     volumes:
       - .:/app
@@ -86,3 +118,9 @@ services:
 
 volumes:
   watchdog_data:
+
+networks:
+  # Internal network shared only by the worker and the Docker socket proxy (issue #134).
+  # Invariant: only the worker may join it — the proxy's -allowfrom is open, so isolation rests here.
+  docker_proxy:
+    internal: true

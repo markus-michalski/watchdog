@@ -86,9 +86,10 @@ final class DockerCheck implements CheckInterface
             return $result;
         }
 
-        if (!file_exists($this->dockerSocketPath)) {
+        $endpoint = DockerApiEndpoint::fromString($this->dockerSocketPath);
+        if (!$endpoint->isReachable()) {
             $result->setStatus(CheckStatus::Unknown);
-            $result->setMessage('Docker socket not available at '.$this->dockerSocketPath);
+            $result->setMessage('Docker socket not available at '.$endpoint->label);
 
             return $result;
         }
@@ -148,9 +149,10 @@ final class DockerCheck implements CheckInterface
     /** @return array<string, mixed> */
     private function queryDockerApi(string $path): array
     {
-        $socket = stream_socket_client('unix://'.$this->dockerSocketPath, $errno, $errstr, 5);
+        $address = DockerApiEndpoint::fromString($this->dockerSocketPath)->streamAddress;
+        $socket = stream_socket_client($address, $errno, $errstr, 5);
         if (false === $socket) {
-            throw new \RuntimeException(sprintf('Cannot connect to Docker socket: %s (%d)', $errstr, $errno));
+            throw new \RuntimeException(sprintf('Cannot connect to Docker API at %s: %s (%d)', $address, $errstr, $errno));
         }
 
         stream_set_timeout($socket, 5);

@@ -247,6 +247,20 @@ migrate: ## Run Doctrine migrations (stage)
 cc: ## Clear Symfony cache (stage)
 	$(EXEC_APP) php bin/console cache:clear
 
+## -- Ownership migration (epic #127 / issue #133) -----------------------------
+# One-time fix for installations created before worker/scheduler ran as the non-root
+# user (1001:82). Make the persistent /app/var volume writable for the www-data group
+# (GID 82) so the shared SQLite DB, cache and log stay writable. Run before (or with)
+# the first deploy that carries the non-root change. Idempotent — safe to re-run.
+
+.PHONY: stage-fix-var-perms
+stage-fix-var-perms: ## Fix /app/var ownership on the stage volume for non-root consumers (issue #133)
+	$(DC) run --rm --no-deps --user 0:0 app sh -c 'chown -R 82:82 /app/var && chmod -R g+rwX /app/var && find /app/var -type d -exec chmod g+s {} +'
+
+.PHONY: live-fix-var-perms
+live-fix-var-perms: ## Fix /app/var ownership on the live volume for non-root consumers (issue #133)
+	$(DC_LIVE) run --rm --no-deps --user 0:0 app sh -c 'chown -R 82:82 /app/var && chmod -R g+rwX /app/var && find /app/var -type d -exec chmod g+s {} +'
+
 ## -- Code quality -------------------------------------------------------------
 
 .PHONY: lint

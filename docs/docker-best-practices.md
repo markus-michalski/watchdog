@@ -110,6 +110,128 @@ ohne kompilierten Container.
 
 ---
 
+## Non-root Worker/Scheduler + Ownership-Migration
+
+Die Message-Consumer (`worker`, `scheduler`) laufen **nicht als root**, sondern als
+dedizierter Nutzer (Epic #127 / Issue #133):
+
+```yaml
+# compose.live.yml / compose.stage.yml / compose.yml
+worker:
+  user: "1001:82"            # UID 1001 (nicht 82), GID 82 = www-data
+scheduler:
+  user: "1001:82"
+```
+
+**Warum UID 1001 und nicht 82?** Der `agent`-Service läuft als `www-data` (UID 82) mit
+`pid: host`. Der `worker` ist der einzige Consumer mit Docker-Zugriff — er darf sich keine
+UID mit dem Agent teilen. Darum bekommt er eine eigene UID (1001). Die **GID 82** (www-data)
+gibt ihm Schreibzugriff auf `/app/var`, das `app` (ebenfalls 82) besitzt.
+
+**Dockerfile:** Damit ein Nicht-Eigentümer aus der Gruppe `www-data` schreiben kann, wird
+`/app/var` gruppen-schreibbar gemacht (die SQLite-DB `var/data.db` und ihre WAL/Journal-Dateien
+liegen hier, ebenso Cache und Log):
+
+```dockerfile
+RUN mkdir -p var/cache var/log var/data \
+    && touch var/data.db \
+    && chown -R www-data:www-data var/ ... \
+    && chmod -R g+rwX var/ \
+    && find var/ -type d -exec chmod g+s {} +   # setgid: neue Dateien erben Gruppe www-data
+```
+
+> SQLite braucht Schreibrechte auf die DB-Datei **und** das Verzeichnis (für `-wal`/`-shm`
+> und Lock-Dateien). `g+rwX var/` deckt beides ab.
+
+**Zur Laufzeit neu angelegte Dateien:** `g+rwX` und setgid wirken nur auf vorhandene Dateien
+bzw. die Gruppe neuer Dateien — das Gruppen-Schreibrecht neuer Dateien bestimmt die `umask`.
+Mit der Standard-`umask` 022 wäre z. B. das täglich rotierende Dev-Log (`var/log/dev-*.log`),
+das `app` zuerst anlegt, für den Worker (andere UID, nur GID 82) nicht beschreibbar.
+Darum setzen `bin/console` und `public/index.php` `umask(0002)`; so sind neue Dateien in
+`/app/var` gruppen-schreibbar.
+
+### Ownership-Migration bei Bestands-Installationen (Pflicht)
+
+Ein named volume wird nur **einmalig** (wenn leer) aus dem Image initialisiert. Bei einer
+bestehenden Installation hat `/app/var` im Volume noch die alten Rechte (`82:82`, Verzeichnisse
+`755`, Dateien `644`) — **ohne Gruppen-Schreibrecht**. Ein non-root-Worker (1001:82) könnte die
+DB dann nur lesen, nicht schreiben. Vor (oder mit) dem ersten Deploy, der die non-root-Änderung
+trägt, einmalig die Rechte im Volume angleichen:
+
+```bash
+make stage-fix-var-perms     # Stage-Volume
+make live-fix-var-perms      # Live-Volume
+```
+
+Beide Targets laufen einen einmaligen root-Container gegen das persistente Volume:
+
+```bash
+docker compose -f compose.live.yml run --rm --no-deps --user 0:0 app \
+  sh -c 'chown -R 82:82 /app/var && chmod -R g+rwX /app/var && find /app/var -type d -exec chmod g+s {} +'
+```
+
+Idempotent — gefahrlos wiederholbar. **Lokal (`compose.yml`):** ein altes `watchdog_data`-Volume
+entweder mit `docker volume rm watchdog_data` neu anlegen oder dieselbe Migration laufen.
+
+---
+
+## Docker-Socket-Proxy statt Raw-Socket im Worker
+
+Der `worker` mountet **nicht** mehr `/var/run/docker.sock`. Stattdessen läuft ein
+Socket-Proxy, der nur die Endpunkte durchlässt, die die `docker`- und `docker_exec`-Checks
+wirklich brauchen (Epic #127 / Issue #134). Der rohe Socket und die Docker-Gruppe liegen am
+Proxy, nicht am Worker — ein kompromittierter Worker hat damit keinen vollen Docker-Zugriff.
+
+```yaml
+# compose.live.yml / compose.stage.yml / compose.yml
+docker-proxy:
+  image: wollomatic/socket-proxy:1.14.0
+  command:
+    - "-listenip=0.0.0.0"
+    - "-allowfrom=0.0.0.0/0"   # nur das interne docker_proxy-Netz erreicht den Proxy
+    - "-allowGET=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/json|exec/[a-zA-Z0-9]+/json)$$"
+    - "-allowPOST=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/exec|exec/[a-zA-Z0-9]+/start)$$"
+  read_only: true
+  group_add:
+    - "${DOCKER_GID:-995}"
+  volumes:
+    - /var/run/docker.sock:/var/run/docker.sock:ro
+  networks:
+    - docker_proxy
+
+worker:
+  environment:
+    DOCKER_SOCKET_PATH: tcp://docker-proxy:2375   # TCP statt Socket-Mount
+  networks:
+    - default
+    - docker_proxy
+```
+
+Erlaubt werden exakt die vier Check-Requests:
+
+| Check | Request | Methode/Pfad |
+|---|---|---|
+| `DockerCheck` | Container-Status | `GET /containers/{name}/json` |
+| `DockerExecCheck` | Exec anlegen | `POST /containers/{name}/exec` |
+| `DockerExecCheck` | Exec starten | `POST /exec/{id}/start` |
+| `DockerExecCheck` | Exec-Ergebnis | `GET /exec/{id}/json` |
+
+Alles andere lehnt der Proxy mit **403** ab — auch `POST /containers/create`,
+`.../start`, `.../kill`, `GET /images/json` usw. (Die Entschärfung von `docker_exec`
+selbst — Schreibzugriff opt-in — kommt in Issue #135.)
+
+**Wichtige Punkte:**
+- **`DOCKER_SOCKET_PATH`** akzeptiert jetzt eine DSN: `tcp://host:port` (Proxy) **oder** ein
+  Unix-Socket (`/var/run/docker.sock` bzw. `unix://…`, rückwärtskompatibel).
+- **`DOCKER_GID`** ist die GID der `docker`-Gruppe des Hosts; der Proxy braucht sie, um den
+  Socket zu lesen. Ermitteln mit `getent group docker | cut -d: -f3` und in `.env.live` /
+  `.env.stage` setzen (Compose-Default: 995).
+- Der `docker_proxy`-Netzwerk ist `internal: true` und der Proxy veröffentlicht **keine Ports**
+  — nur der Worker erreicht ihn.
+- Der Proxy läuft von Haus aus non-root; der Socket-Zugriff kommt allein über `group_add`.
+
+---
+
 ## TRUSTED_PROXIES hinter Reverse Proxy
 
 Symfony benötigt diese Konfiguration, wenn ein nginx/Caddy-Proxy vorgelagert ist:
@@ -204,3 +326,5 @@ tests/
 | `tailwind:build` im Makefile-Deploy | Wiederholte Arbeit, sollte im Dockerfile passieren | Assets ins stage/prod-Target |
 | TRUSTED_PROXIES via Caddy-Config | Symfony-Concern in Caddy-Config geleakt | `TRUSTED_PROXIES: "REMOTE_ADDR"` als Env-Var |
 | Port ohne `127.0.0.1`-Bind auf Server | Dienst öffentlich exponiert | `127.0.0.1:PORT:80` für stage/live |
+| worker/scheduler laufen als root | Unnötige Privilegien, Consumer mit Docker-Zugriff als root | `user: "1001:82"` (non-root, GID 82) + `/app/var` gruppen-schreibbar |
+| Raw `docker.sock` in den Worker gemountet | Worker hat vollen Docker-Zugriff (Container-Create → Host-Escape) | Socket-Proxy mit Endpunkt-Allowlist; Worker nur per TCP, Socket+Gruppe am Proxy |
