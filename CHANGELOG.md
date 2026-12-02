@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Console containers (agent, worker, scheduler) are no longer reported `unhealthy`: the agent image drops the inherited web healthcheck and the local compose worker/scheduler use the `php bin/console about` check (#124)
 
 ### Security
+- The `worker` and `scheduler` containers no longer run as root: both use a non-root user (`1001:82`) in `compose.yml`, `compose.stage.yml` and `compose.live.yml`. The worker gets UID 1001 so it does not share the agent's UID (82), and GID 82 (`www-data`) keeps the shared `/app/var` (SQLite DB, cache, log) writable. The Dockerfile makes `/app/var` group-writable with setgid; existing installations run a one-time ownership migration (`make stage-fix-var-perms` / `make live-fix-var-perms`, see `docs/docker-best-practices.md`) (#133)
 - The `scheduler` container no longer has access to the Docker socket on stage and live: the `/var/run/docker.sock` mount and the Docker `group_add` are removed from `scheduler` in `compose.stage.yml` and `compose.live.yml`. The scheduler only dispatches due checks to the worker, which keeps Docker access and runs the checks (#132)
 - The Symfony profiler and debug toolbar now require admin authentication: the `security: false` firewall is limited to static assets, so `_profiler`/`_wdt` fall through to the `ROLE_ADMIN` firewall instead of being reachable without authentication (notably on stage) (#113)
 

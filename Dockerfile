@@ -40,7 +40,9 @@ RUN composer dump-autoload --optimize --no-interaction \
 
 RUN mkdir -p var/cache var/log var/data \
     && touch var/data.db \
-    && chown -R www-data:www-data var/ public/assets/ /data /config /tmp
+    && chown -R www-data:www-data var/ public/assets/ /data /config /tmp \
+    && chmod -R g+rwX var/ \
+    && find var/ -type d -exec chmod g+s {} +
 
 # Stage: assets compiled, dev-deps kept, APP_ENV=dev for profiler/debug toolbar
 FROM base AS stage
@@ -59,7 +61,9 @@ RUN composer dump-autoload --no-interaction \
 
 RUN mkdir -p var/cache var/log var/data \
     && touch var/data.db \
-    && chown -R www-data:www-data var/ public/assets/ /data /config /tmp
+    && chown -R www-data:www-data var/ public/assets/ /data /config /tmp \
+    && chmod -R g+rwX var/ \
+    && find var/ -type d -exec chmod g+s {} +
 
 # Agent stage — minimal CLI-only image for the watchdog agent
 FROM base AS agent
@@ -100,4 +104,6 @@ RUN composer dump-autoload --no-interaction \
     && composer run-script post-install-cmd --no-interaction
 
 RUN mkdir -p var/cache var/log var/data \
-    && chown -R www-data:www-data var/
+    && chown -R www-data:www-data var/ \
+    && chmod -R g+rwX var/ \
+    && find var/ -type d -exec chmod g+s {} +

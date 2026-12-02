@@ -18,6 +18,11 @@ services:
     build:
       context: .
       target: dev
+    # Non-root, mirrors stage/live (issue #133): UID 1001 (not the agent's 82), GID 82 = www-data
+    # for shared /app/var write access. An existing local watchdog_data volume from before this
+    # change keeps root-owned files — recreate it (docker volume rm watchdog_data) or run the
+    # ownership migration from docs/docker-best-practices.md.
+    user: "1001:82"
     command: php bin/console messenger:consume async notifications --time-limit=3600 --memory-limit=128M -vv
     volumes:
       - .:/app
@@ -42,6 +47,8 @@ services:
     build:
       context: .
       target: dev
+    # Non-root, mirrors stage/live (issue #133). GID 82 = www-data for shared /app/var write access.
+    user: "1001:82"
     command: php bin/console messenger:consume scheduler_checks --time-limit=3600 --memory-limit=128M --no-interaction -vv
     volumes:
       - .:/app

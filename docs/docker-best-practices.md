@@ -110,6 +110,64 @@ ohne kompilierten Container.
 
 ---
 
+## Non-root Worker/Scheduler + Ownership-Migration
+
+Die Message-Consumer (`worker`, `scheduler`) laufen **nicht als root**, sondern als
+dedizierter Nutzer (Epic #127 / Issue #133):
+
+```yaml
+# compose.live.yml / compose.stage.yml / compose.yml
+worker:
+  user: "1001:82"            # UID 1001 (nicht 82), GID 82 = www-data
+scheduler:
+  user: "1001:82"
+```
+
+**Warum UID 1001 und nicht 82?** Der `agent`-Service läuft als `www-data` (UID 82) mit
+`pid: host`. Der `worker` ist der einzige Consumer mit Docker-Zugriff — er darf sich keine
+UID mit dem Agent teilen. Darum bekommt er eine eigene UID (1001). Die **GID 82** (www-data)
+gibt ihm Schreibzugriff auf `/app/var`, das `app` (ebenfalls 82) besitzt.
+
+**Dockerfile:** Damit ein Nicht-Eigentümer aus der Gruppe `www-data` schreiben kann, wird
+`/app/var` gruppen-schreibbar gemacht (die SQLite-DB `var/data.db` und ihre WAL/Journal-Dateien
+liegen hier, ebenso Cache und Log):
+
+```dockerfile
+RUN mkdir -p var/cache var/log var/data \
+    && touch var/data.db \
+    && chown -R www-data:www-data var/ ... \
+    && chmod -R g+rwX var/ \
+    && find var/ -type d -exec chmod g+s {} +   # setgid: neue Dateien erben Gruppe www-data
+```
+
+> SQLite braucht Schreibrechte auf die DB-Datei **und** das Verzeichnis (für `-wal`/`-shm`
+> und Lock-Dateien). `g+rwX var/` deckt beides ab.
+
+### Ownership-Migration bei Bestands-Installationen (Pflicht)
+
+Ein named volume wird nur **einmalig** (wenn leer) aus dem Image initialisiert. Bei einer
+bestehenden Installation hat `/app/var` im Volume noch die alten Rechte (`82:82`, Verzeichnisse
+`755`, Dateien `644`) — **ohne Gruppen-Schreibrecht**. Ein non-root-Worker (1001:82) könnte die
+DB dann nur lesen, nicht schreiben. Vor (oder mit) dem ersten Deploy, der die non-root-Änderung
+trägt, einmalig die Rechte im Volume angleichen:
+
+```bash
+make stage-fix-var-perms     # Stage-Volume
+make live-fix-var-perms      # Live-Volume
+```
+
+Beide Targets laufen einen einmaligen root-Container gegen das persistente Volume:
+
+```bash
+docker compose -f compose.live.yml run --rm --no-deps --user 0:0 app \
+  sh -c 'chown -R 82:82 /app/var && chmod -R g+rwX /app/var && find /app/var -type d -exec chmod g+s {} +'
+```
+
+Idempotent — gefahrlos wiederholbar. **Lokal (`compose.yml`):** ein altes `watchdog_data`-Volume
+entweder mit `docker volume rm watchdog_data` neu anlegen oder dieselbe Migration laufen.
+
+---
+
 ## TRUSTED_PROXIES hinter Reverse Proxy
 
 Symfony benötigt diese Konfiguration, wenn ein nginx/Caddy-Proxy vorgelagert ist:
@@ -204,3 +262,4 @@ tests/
 | `tailwind:build` im Makefile-Deploy | Wiederholte Arbeit, sollte im Dockerfile passieren | Assets ins stage/prod-Target |
 | TRUSTED_PROXIES via Caddy-Config | Symfony-Concern in Caddy-Config geleakt | `TRUSTED_PROXIES: "REMOTE_ADDR"` als Env-Var |
 | Port ohne `127.0.0.1`-Bind auf Server | Dienst öffentlich exponiert | `127.0.0.1:PORT:80` für stage/live |
+| worker/scheduler laufen als root | Unnötige Privilegien, Consumer mit Docker-Zugriff als root | `user: "1001:82"` (non-root, GID 82) + `/app/var` gruppen-schreibbar |
