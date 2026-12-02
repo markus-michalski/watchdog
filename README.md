@@ -106,6 +106,15 @@ In the dashboard, go to **Settings → Agents**, create an agent, copy the token
 docker compose -f compose.stage.yml up -d agent
 ```
 
+### Docker hardening
+
+The worker, scheduler and agent run non-root, and the worker reaches the Docker API only through
+a socket proxy that forwards just the endpoints the checks use. The `docker_exec` check (which
+runs arbitrary commands inside a container) is **opt-in** — start the stack with `DOCKER_EXEC=1`
+(e.g. `make stage-up DOCKER_EXEC=1`) to enable it. Existing installs need a one-time volume
+ownership migration (`make stage-fix-var-perms` / `make live-fix-var-perms`) before the first
+non-root deploy. Details: [`docs/docker-best-practices.md`](docs/docker-best-practices.md).
+
 ## Updating
 
 ```bash
