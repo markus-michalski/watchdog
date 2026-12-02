@@ -11,8 +11,12 @@ security:
                         roles: ['ROLE_ADMIN']
 
     firewalls:
-        dev:
-            pattern: ^/(_profiler|_wdt|assets|build)/
+        # Static assets only. The web profiler and debug toolbar (_profiler, _wdt) are
+        # deliberately NOT listed here: they must fall through to the "main" firewall so
+        # the ROLE_ADMIN access_control applies. Otherwise the profiler — enabled on stage
+        # (APP_ENV=dev) — would be reachable without authentication. See issue #113.
+        assets:
+            pattern: ^/(assets|build)/
             security: false
         api:
             pattern: ^/api/
