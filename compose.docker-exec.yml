@@ -1,0 +1,26 @@
+# Opt-in overlay for the `docker_exec` check (issue #135).
+#
+# By default the socket proxy is read-only: it forwards only GET /containers/{name}/json (the
+# `docker` check) and rejects every write request, so `docker_exec` checks fail closed. A
+# path-based proxy cannot restrict an exec to a specific command, so exec access — which is
+# arbitrary command execution inside the target container — must be granted deliberately.
+#
+# Enable it by adding this file to the compose invocation, which widens the proxy to also allow
+# the two exec endpoints the `docker_exec` check uses:
+#
+#   # via the Makefile (recommended):
+#   make live-up  DOCKER_EXEC=1          # or stage-up / local-up
+#
+#   # or directly:
+#   docker compose -f compose.live.yml -f compose.docker-exec.yml up -d
+#
+# This file overrides only the proxy command; it grants no raw socket access.
+services:
+  docker-proxy:
+    command:
+      - "-listenip=0.0.0.0"
+      - "-allowfrom=0.0.0.0/0"
+      # DockerCheck: GET /containers/{name}/json — DockerExecCheck: GET /exec/{id}/json
+      - "-allowGET=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/json|exec/[a-zA-Z0-9]+/json)$$"
+      # DockerExecCheck: POST /containers/{name}/exec and POST /exec/{id}/start
+      - "-allowPOST=^(/v[0-9.]+)?/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/exec|exec/[a-zA-Z0-9]+/start)$$"

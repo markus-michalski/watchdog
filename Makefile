@@ -14,9 +14,14 @@ SHELL := /bin/bash
 OVERRIDE_FILE  := $(wildcard compose.override.yml)
 OVERRIDE_FLAG  := $(if $(OVERRIDE_FILE),-f compose.override.yml,)
 
-DC       := docker compose -f compose.stage.yml $(OVERRIDE_FLAG)
-DC_LIVE  := docker compose -f compose.live.yml $(OVERRIDE_FLAG)
-DC_LOCAL := docker compose -f compose.yml
+# docker_exec opt-in (issue #135). By default the Docker socket proxy is read-only and the
+# docker_exec check is off. Set DOCKER_EXEC=1 to merge the overlay that lets the proxy forward the
+# exec endpoints (arbitrary command execution in the target container): make live-update DOCKER_EXEC=1
+DOCKER_EXEC_FLAG := $(if $(filter 1 true yes on,$(DOCKER_EXEC)),-f compose.docker-exec.yml,)
+
+DC       := docker compose -f compose.stage.yml $(DOCKER_EXEC_FLAG) $(OVERRIDE_FLAG)
+DC_LIVE  := docker compose -f compose.live.yml $(DOCKER_EXEC_FLAG) $(OVERRIDE_FLAG)
+DC_LOCAL := docker compose -f compose.yml $(DOCKER_EXEC_FLAG)
 
 EXEC_APP  := $(DC) exec --user www-data app
 EXEC_LIVE := $(DC_LIVE) exec --user www-data app
