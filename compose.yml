@@ -26,6 +26,14 @@ services:
     environment:
       APP_ENV: dev
       TZ: Europe/Berlin
+    # Override the inherited web healthcheck (see issue #124); this is a console consumer,
+    # not the web server. Mirrors compose.stage.yml / compose.live.yml.
+    healthcheck:
+      test: ["CMD", "php", "bin/console", "about"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     restart: unless-stopped
     depends_on:
       - app
@@ -41,6 +49,14 @@ services:
     environment:
       APP_ENV: dev
       TZ: Europe/Berlin
+    # Override the inherited web healthcheck (see issue #124); this is a console consumer,
+    # not the web server. Mirrors compose.stage.yml / compose.live.yml.
+    healthcheck:
+      test: ["CMD", "php", "bin/console", "about"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     restart: unless-stopped
     depends_on:
       - app

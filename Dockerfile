@@ -77,6 +77,12 @@ RUN mkdir -p var/cache var/log var/data \
     && php bin/console cache:warmup \
     && chown -R www-data:www-data var/
 
+# The FrankenPHP base image defines a web healthcheck (curl localhost:2019/metrics) that
+# only passes while the web server runs. The agent is a CLI loop, so it would always be
+# reported "unhealthy". Disabling it here also fixes the agent service in compose files
+# outside this repository. See issue #124.
+HEALTHCHECK NONE
+
 USER www-data
 
 ENTRYPOINT ["php", "bin/console", "watchdog:agent:run"]
