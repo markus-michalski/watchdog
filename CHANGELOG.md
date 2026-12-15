@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Nothing yet
 
 ### Security
-- Update Symfony components to their latest patch releases within the existing lines (8.1.14 and 8.2.1), fixing advisories in `security-http`, `http-client`, `http-kernel`, `serializer`, `mailer`, `yaml` and `doctrine-bridge`
+- Update the Symfony packages affected by security advisories (`security-http`, `http-client`, `http-kernel`, `serializer`, `mailer`, `yaml`, `doctrine-bridge`) and their dependencies to patch releases within the existing lines
 
 ## [1.2.0] - 2026-12-02
 
