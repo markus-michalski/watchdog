@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Nothing yet
 
 ### Security
-- Nothing yet
+- Update the Symfony 8.1 components to 8.1.14 (fixes in `security-http`, `http-client`, `http-kernel` and `serializer`, all fixed upstream in 8.1.11)
 
 ## [1.2.0] - 2026-12-02
 
