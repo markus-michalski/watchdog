@@ -39,6 +39,7 @@ final class DashboardControllerTest extends WebTestCase
     private function createSchema(): void
     {
         $em = self::getContainer()->get('doctrine')->getManager();
+        $em->getConfiguration()->setUseSchemaEditorApi(true);
         $schemaTool = new SchemaTool($em);
         $metadata = $em->getMetadataFactory()->getAllMetadata();
         $schemaTool->dropSchema($metadata);
